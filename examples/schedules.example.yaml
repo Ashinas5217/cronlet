@@ -1,0 +1,78 @@
+# cronlet example task schedule
+# Copy this file to schedules.yaml, then run:
+#   cronlet validate -c schedules.yaml
+#   cronlet once hello-world -c schedules.yaml
+#   cronlet run -c schedules.yaml
+
+version: 1
+
+settings:
+  # Directory for state.json, daemon.pid, task locks, and daily JSONL logs.
+  # Relative paths are resolved against the directory containing this file.
+  data_dir: .cronlet
+  tick_seconds: 5
+  log_retention_days: 14
+  default_timeout_seconds: 300
+  default_retries: 0
+  default_retry_delay_seconds: 5
+  default_retry_backoff: 1.0
+  default_allow_overlap: false
+
+alerts:
+  webhook:
+    enabled: false
+    # Recommended: set CRONLET_WEBHOOK_URL in your environment instead of hardcoding a secret URL.
+    url_env: CRONLET_WEBHOOK_URL
+    # Optional fallback literal URL (use a placeholder here, never commit real secrets):
+    url: ""
+    # Payload format: generic | slack | discord | dingtalk | wecom
+    format: generic
+    timeout_seconds: 10
+    # Supported events: failure, timeout, recovery
+    on_events:
+      - failure
+      - timeout
+      - recovery
+    headers: {}
+
+tasks:
+  - id: hello-world
+    description: "Print a simple heartbeat message every 5 minutes"
+    enabled: true
+    interval: 5m
+    command:
+      - python
+      - -c
+      - "print('Hello from cronlet!')"
+    timeout_seconds: 15
+    retries: 0
+    allow_overlap: false
+
+  - id: disk-check
+    description: "Check free disk space every 30 minutes and fail if below 5% free"
+    enabled: true
+    cron: "*/30 * * * *"
+    command:
+      - python
+      - -c
+      - "import shutil, sys; u = shutil.disk_usage('.'); pct = u.free / u.total * 100; print(f'Free disk: {pct:.1f}%'); sys.exit(0 if pct >= 5.0 else 1)"
+    timeout_seconds: 30
+    retries: 2
+    retry_delay_seconds: 5
+    retry_backoff: 2.0
+    allow_overlap: false
+    alert_on_failure: true
+
+  - id: daily-backup
+    description: "Run a nightly backup script at 02:30 AM"
+    enabled: false
+    cron: "30 2 * * *"
+    command: "python scripts/backup.py --target ./backups"
+    cwd: "."
+    env:
+      BACKUP_MODE: incremental
+    timeout_seconds: 600
+    retries: 1
+    retry_delay_seconds: 30
+    allow_overlap: false
+    alert_on_failure: true
