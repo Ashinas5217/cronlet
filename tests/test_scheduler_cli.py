@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import datetime as dt
 import json
+import os
 import sys
 import threading
 import time
@@ -160,3 +162,64 @@ tasks:
     # Also test `cronlet run --max-ticks 1` through CLI
     rc_run = cli_main(["run", "-c", str(cfg_path), "--max-ticks", "1", "--quiet"])
     assert rc_run == 0
+
+
+def test_scheduler_hot_reload_syncs_tick_seconds(tmp_path: Path) -> None:
+    cfg_path = _write_config(tmp_path / "schedules.yaml")
+    daemon = SchedulerDaemon(cfg_path, echo_logs=False)
+    assert daemon.tick_seconds == 1
+
+    updated = cfg_path.read_text(encoding="utf-8").replace(
+        "tick_seconds: 1", "tick_seconds: 15"
+    )
+    cfg_path.write_text(updated, encoding="utf-8")
+    st = cfg_path.stat()
+    os.utime(cfg_path, ns=(st.st_atime_ns, st.st_mtime_ns + 1_000_000_000))
+
+    daemon.tick()
+    assert daemon.tick_seconds == 15
+    for t in list(daemon._active_threads):
+        t.join(timeout=5.0)
+
+
+def test_scheduler_cron_catchup_window_and_cap(tmp_path: Path) -> None:
+    python_exe = sys.executable.replace("\\", "\\\\")
+    cfg_path = tmp_path / "schedules.yaml"
+    cfg_path.write_text(
+        f"""
+version: 1
+settings:
+  data_dir: .cronlet
+  tick_seconds: 90
+tasks:
+  - id: morning-job
+    enabled: true
+    cron: "1 9 * * *"
+    command: ["{python_exe}", "-c", "print('morning')"]
+    timeout_seconds: 10
+  - id: midmorning-job
+    enabled: true
+    cron: "15 10 * * *"
+    command: ["{python_exe}", "-c", "print('midmorning')"]
+    timeout_seconds: 10
+""",
+        encoding="utf-8",
+    )
+
+    daemon = SchedulerDaemon(cfg_path, echo_logs=False)
+    tz = dt.timezone.utc
+
+    # Tick 1 at 09:00:50 -> nothing due yet
+    assert daemon.tick(now=dt.datetime(2026, 1, 5, 9, 0, 50, tzinfo=tz)) == []
+
+    # Tick 2 at 09:02:20 (skipped minute 09:01 because tick_seconds=90) -> must catch up 09:01
+    dispatched = daemon.tick(now=dt.datetime(2026, 1, 5, 9, 2, 20, tzinfo=tz))
+    assert dispatched == ["morning-job"]
+    for t in list(daemon._active_threads):
+        t.join(timeout=5.0)
+
+    # Tick 3 at 09:03:50 -> must not re-fire 09:01
+    assert daemon.tick(now=dt.datetime(2026, 1, 5, 9, 3, 50, tzinfo=tz)) == []
+
+    # Simulate a 3-hour sleep jump to 12:30 -> 10:15 is outside bounded catch-up window (no storm)
+    assert daemon.tick(now=dt.datetime(2026, 1, 5, 12, 30, 0, tzinfo=tz)) == []

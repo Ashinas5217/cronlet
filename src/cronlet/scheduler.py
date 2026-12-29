@@ -180,6 +180,7 @@ class SchedulerDaemon:
     ) -> None:
         self.config_path = Path(config_path).expanduser().resolve()
         self.config = load_config(self.config_path)
+        self._tick_seconds_override = tick_seconds_override
         self.tick_seconds = (
             tick_seconds_override
             if tick_seconds_override is not None
@@ -199,6 +200,7 @@ class SchedulerDaemon:
         self._cron_cache: dict[str, CronSchedule] = {}
         self._last_cron_slot: dict[str, str] = {}
         self._last_interval_trigger: dict[str, float] = {}
+        self._last_tick_at: dt.datetime | None = None
         self._running_lock = threading.Lock()
         self._running_tasks: set[str] = set()
         self._active_threads: list[threading.Thread] = []
@@ -252,11 +254,20 @@ class SchedulerDaemon:
             return
         self.config = new_cfg
         self.logger.retention_days = new_cfg.settings.log_retention_days
+        if self._tick_seconds_override is None:
+            self.tick_seconds = new_cfg.settings.tick_seconds
+        if new_cfg.settings.data_dir != self.data_dir:
+            self.logger.log(
+                "config_reload_warning",
+                level="WARNING",
+                detail="settings.data_dir changed; restart daemon for the new data_dir to take effect",
+            )
         self._rebuild_cron_cache()
         self.logger.log(
             "config_reloaded",
             config_path=str(self.config_path),
             task_count=len(new_cfg.tasks),
+            tick_seconds=self.tick_seconds,
         )
 
     def _acquire_daemon_pid(self) -> bool:
@@ -281,19 +292,46 @@ class SchedulerDaemon:
         except OSError:
             pass
 
+    def _cron_candidate_minutes(self, current: dt.datetime) -> list[dt.datetime]:
+        """Return candidate minute slots between the previous tick and ``current`` (bounded)."""
+        cur_min = current.replace(second=0, microsecond=0)
+        if self._last_tick_at is None:
+            return [cur_min]
+
+        prev_min = self._last_tick_at.replace(second=0, microsecond=0)
+        if prev_min >= cur_min:
+            return [cur_min]
+
+        max_catchup_minutes = min(10, max(2, (self.tick_seconds // 60) + 1))
+        earliest = max(prev_min, cur_min - dt.timedelta(minutes=max_catchup_minutes))
+        minutes: list[dt.datetime] = []
+        cursor = earliest
+        while cursor <= cur_min:
+            minutes.append(cursor)
+            cursor += dt.timedelta(minutes=1)
+        return minutes
+
     def _is_task_due(
-        self, task: TaskConfig, now: dt.datetime, now_mono: float
+        self,
+        task: TaskConfig,
+        now: dt.datetime,
+        now_mono: float,
+        cron_candidates: list[dt.datetime],
     ) -> tuple[bool, str]:
         if not task.enabled:
             return False, ""
 
         if task.cron:
             schedule = self._cron_cache.get(task.id) or CronSchedule.parse(task.cron)
-            slot = now.strftime("%Y-%m-%dT%H:%M")
-            if self._last_cron_slot.get(task.id) == slot:
-                return False, ""
-            if schedule.matches(now):
-                return True, slot
+            last_slot = self._last_cron_slot.get(task.id, "")
+            # Scan newest-to-oldest so if multiple minutes elapsed, we run at most once
+            # for the latest missed slot instead of storm-triggering back-to-back.
+            for candidate in reversed(cron_candidates):
+                slot = candidate.strftime("%Y-%m-%dT%H:%M")
+                if slot <= last_slot:
+                    break
+                if schedule.matches(candidate):
+                    return True, slot
             return False, ""
 
         if task.interval_seconds is not None:
@@ -346,10 +384,11 @@ class SchedulerDaemon:
         self._maybe_reload_config()
         current = now or _now_local()
         now_mono = time.monotonic()
+        cron_candidates = self._cron_candidate_minutes(current)
         dispatched: list[str] = []
 
         for task in self.config.tasks:
-            due, slot = self._is_task_due(task, current, now_mono)
+            due, slot = self._is_task_due(task, current, now_mono, cron_candidates)
             if not due:
                 continue
 
@@ -360,6 +399,8 @@ class SchedulerDaemon:
 
             if self._dispatch_task(task, slot):
                 dispatched.append(task.id)
+
+        self._last_tick_at = current
 
         with self._running_lock:
             running_snapshot = list(self._running_tasks)
@@ -423,7 +464,7 @@ class SchedulerDaemon:
         finally:
             self.stop_event.set()
             for thread in list(self._active_threads):
-                thread.join(timeout=5.0)
+                thread.join(timeout=10.0)
             self.state_store.update_daemon(
                 pid=None,
                 last_tick_at=_now_local().isoformat(timespec="seconds"),

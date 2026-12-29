@@ -20,7 +20,7 @@ from cronlet.models import (
 
 TASK_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
 VALID_WEBHOOK_FORMATS: frozenset[str] = frozenset(
-    {"generic", "slack", "discord", "dingtalk", "wecom"}
+    {"generic", "slack", "discord", "dingtalk", "wecom", "feishu", "lark"}
 )
 VALID_ALERT_EVENTS: frozenset[str] = frozenset({"failure", "timeout", "recovery"})
 

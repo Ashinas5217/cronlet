@@ -7,10 +7,11 @@ Define all your recurring cron jobs and interval checks in a single `schedules.y
 ## Features
 
 - **Single-file YAML scheduling**: Support both standard 5-field POSIX `cron` expressions (plus `@hourly`, `@daily`, `@weekly`, `@monthly`) and human-readable `interval` loops (`30s`, `5m`, `2h`, `1d`).
-- **Hot-reloading daemon**: Edit `schedules.yaml` while `cronlet run` is active; valid changes are picked up automatically on the next tick, while invalid edits are safely logged without stopping the daemon.
-- **Timeout & anti-reentrancy guards**: Enforces per-task execution timeouts (terminating the entire process tree) and prevents overlapping runs using both in-memory tracking and PID-backed lockfiles.
-- **Automatic retries & webhook alerts**: Retries failed or timed-out tasks with configurable backoff, then dispatches JSON webhook alerts compatible with generic endpoints, Slack, Discord, DingTalk, and WeCom (with optional recovery notifications).
-- **Minimal local storage**: Writes daily-rotated structured JSON Lines logs (`.cronlet/logs/cronlet-YYYY-MM-DD.jsonl`) with automatic retention cleanup and an atomic JSON state file (`.cronlet/state.json`).
+- **Hot-reloading daemon**: Edit `schedules.yaml` while `cronlet run` is active; valid task and `tick_seconds` changes take effect on the next tick, while invalid edits are safely logged without stopping the daemon.
+- **Bounded cron catch-up & anti-reentrancy**: Catches missed cron minutes across slow ticks (`tick_seconds >= 60` or brief stalls) within a bounded window without storming after sleep, terminates entire process trees on timeout or daemon shutdown, and prevents overlapping runs via in-memory tracking + PID lockfiles.
+- **Memory-safe output capture**: Streams subprocess stdout/stderr into a bounded 64 KiB rolling tail buffer so verbose or runaway jobs never exhaust scheduler memory.
+- **Automatic retries & webhook alerts**: Retries failed or timed-out tasks with configurable backoff, then dispatches JSON webhook alerts compatible with generic endpoints, Slack, Discord, DingTalk, WeCom, and Feishu / Lark (with optional recovery notifications).
+- **Minimal local storage**: Writes daily-rotated structured JSON Lines logs (`.cronlet/logs/cronlet-YYYY-MM-DD.jsonl`) with automatic retention cleanup and a process-locked atomic JSON state file (`.cronlet/state.json`).
 - **Minimal dependencies**: Pure Python 3.10+ standard library + `PyYAML`. Works on Windows, macOS, and Linux.
 
 ## Quickstart
@@ -73,7 +74,7 @@ alerts:
   webhook:
     enabled: false
     url_env: CRONLET_WEBHOOK_URL   # Recommended over hardcoding a URL
-    format: generic                # generic | slack | discord | dingtalk | wecom
+    format: generic                # generic | slack | discord | dingtalk | wecom | feishu | lark
     timeout_seconds: 10
     on_events: [failure, timeout, recovery]
 
@@ -147,6 +148,7 @@ Built-in chat formats automatically wrap a readable summary for:
 - `discord` (`{"content": "..."}`)
 - `dingtalk` (`{"msgtype": "text", "text": {"content": "..."}}`)
 - `wecom` (`{"msgtype": "text", "text": {"content": "..."}}`)
+- `feishu` / `lark` (`{"msg_type": "text", "content": {"text": "..."}}`)
 
 ## Architecture
 

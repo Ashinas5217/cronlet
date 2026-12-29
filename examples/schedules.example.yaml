@@ -25,7 +25,7 @@ alerts:
     url_env: CRONLET_WEBHOOK_URL
     # Optional fallback literal URL (use a placeholder here, never commit real secrets):
     url: ""
-    # Payload format: generic | slack | discord | dingtalk | wecom
+    # Payload format: generic | slack | discord | dingtalk | wecom | feishu | lark
     format: generic
     timeout_seconds: 10
     # Supported events: failure, timeout, recovery

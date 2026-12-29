@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import Literal
 
 TaskStatus = Literal["succeeded", "failed", "timeout", "skipped"]
-WebhookFormat = Literal["generic", "slack", "discord", "dingtalk", "wecom"]
+WebhookFormat = Literal["generic", "slack", "discord", "dingtalk", "wecom", "feishu", "lark"]
 AlertEvent = Literal["failure", "timeout", "recovery"]
 
 

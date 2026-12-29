@@ -42,6 +42,8 @@ def _sample_task_and_result() -> tuple[TaskConfig, TaskRunResult]:
         ("discord", "content"),
         ("dingtalk", "msgtype"),
         ("wecom", "msgtype"),
+        ("feishu", "msg_type"),
+        ("lark", "msg_type"),
     ],
 )
 def test_build_webhook_payload_formats(fmt: str, expected_key: str) -> None:
@@ -53,6 +55,9 @@ def test_build_webhook_payload_formats(fmt: str, expected_key: str) -> None:
         assert payload["task_id"] == "disk-check"
         assert payload["event"] == "failure"
         assert payload["hostname"] == "test-host"
+    if fmt in {"feishu", "lark"}:
+        assert payload["msg_type"] == "text"
+        assert "disk-check" in payload["content"]["text"]
 
 
 def test_send_webhook_alert_real_http_server(monkeypatch: pytest.MonkeyPatch) -> None:

@@ -1,7 +1,7 @@
 """Generic HTTP JSON webhook alert dispatcher.
 
 Supports structured JSON payloads as well as ready-to-use formats for
-Slack, Discord, DingTalk, and WeCom (Enterprise WeChat).
+Slack, Discord, DingTalk, WeCom (Enterprise WeChat), and Feishu / Lark.
 """
 
 from __future__ import annotations
@@ -86,6 +86,11 @@ def build_webhook_payload(
         return {
             "msgtype": "text",
             "text": {"content": message},
+        }
+    if webhook.format in {"feishu", "lark"}:
+        return {
+            "msg_type": "text",
+            "content": {"text": message},
         }
 
     return {"text": message}

@@ -4,6 +4,9 @@ from __future__ import annotations
 
 import datetime as dt
 import json
+import os
+import subprocess
+import sys
 from pathlib import Path
 
 from cronlet.logging_utils import StructuredLogger
@@ -74,3 +77,45 @@ def test_task_lock_prevents_overlap_and_reclaims_stale(tmp_path: Path) -> None:
     lock3 = TaskLock(locks_dir, "daily-backup")
     assert lock3.acquire() is True
     lock3.release()
+
+
+def test_state_store_cross_process_safety(tmp_path: Path) -> None:
+    state_file = tmp_path / "state.json"
+    src_dir = Path(__file__).resolve().parents[1] / "src"
+    env = os.environ.copy()
+    env["PYTHONPATH"] = str(src_dir)
+
+    worker_code = "\n".join(
+        [
+            "import sys",
+            "from pathlib import Path",
+            "from cronlet.models import TaskRunResult",
+            "from cronlet.state import StateStore",
+            "store = StateStore(Path(sys.argv[1]))",
+            "tid = sys.argv[2]",
+            "for i in range(15):",
+            "    store.record_task_result(",
+            "        TaskRunResult(",
+            "            task_id=tid,",
+            "            status='succeeded',",
+            "            exit_code=0,",
+            "            started_at='2026-01-01T00:00:00+00:00',",
+            "            finished_at='2026-01-01T00:00:01+00:00',",
+            "            duration_seconds=0.1,",
+            "            attempts=i + 1,",
+            "        )",
+            "    )",
+        ]
+    )
+    p1 = subprocess.Popen(
+        [sys.executable, "-c", worker_code, str(state_file), "worker-a"], env=env
+    )
+    p2 = subprocess.Popen(
+        [sys.executable, "-c", worker_code, str(state_file), "worker-b"], env=env
+    )
+    assert p1.wait(timeout=15) == 0
+    assert p2.wait(timeout=15) == 0
+
+    data = StateStore(state_file).load()
+    assert data["tasks"]["worker-a"]["attempts"] == 15
+    assert data["tasks"]["worker-b"]["attempts"] == 15
